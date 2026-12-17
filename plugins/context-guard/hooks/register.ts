@@ -12,7 +12,7 @@ const HANDOFF = 'Handoff, then new session'
 const FRESH = 'New session (/clear)'
 const KEEP = 'Continue'
 
-const VERSION = '0.6.5'
+const VERSION = '0.7.0'
 
 // Local counters, kept in this plugin's own store on this machine. Nothing is sent anywhere.
 const STAT_NAMES = [
@@ -70,11 +70,22 @@ const summarize = (settings: Settings, windowTokens: number, compactThreshold: n
   let text = `context-guard is ${settings.isEnabled ? 'on' : 'off'}: asks at ${settings.thresholdPct}% of the window (${fmtK(at)} of ${fmtK(windowTokens)} tokens), then every ${settings.stepPct}% (${fmtK(step)}) after "Continue".`
   text += ` Shows: ${settings.style === 'both' ? 'the dialog and the band above the prompt' : settings.style === 'band' ? 'the band above the prompt only' : 'the dialog only'}.`
   if (!settings.isConfigured) text += ' These are the defaults, not confirmed yet: it will ask on the next answer.'
-  if (compactThreshold !== undefined && at >= compactThreshold) {
-    text += ` Warning: Claude Code compacts on its own at about ${fmtK(compactThreshold)}, before this threshold.`
+  if (compactThreshold !== undefined) {
+    text += ` Claude Code auto-compacts at ${pctOf(compactThreshold, windowTokens)}% (${fmtK(compactThreshold)}).`
+    if (!asksBeforeCompact(at, compactThreshold)) {
+      text += ' That comes first, so the dialog does not open; the band and its Compact button stay.'
+    }
   }
   return text
 }
+
+// Claude Code compacts by itself at `autoCompactThreshold` when auto-compact is on (about 367k
+// on a 1M window). A threshold at or past that point is never reached: the dialog stays shut,
+// while the band still shows both lines and keeps its Compact button.
+const asksBeforeCompact = (thresholdTokens: number, compactThreshold: number | undefined): boolean =>
+  compactThreshold === undefined || thresholdTokens < compactThreshold
+
+const pctOf = (tokens: number, windowTokens: number): number => round1((tokens * 100) / windowTokens)
 
 // Each setting is its own key, so two sessions writing different settings do not overwrite each other.
 // 0.2.x kept one `config` object; fold it in once, converting thousands of tokens to percents.
@@ -310,6 +321,25 @@ type DialogParams = {
   isPreview: boolean
   // Called when the answer means "not now": the caller waits before asking again.
   snooze: () => void
+  // Told when the dialog opens and closes, so a compaction meanwhile can redraw its question.
+  track?: (open: OpenAsk | undefined) => void
+}
+
+// The dialog on screen: its question and the token count it was asked at.
+type OpenAsk = { question: string; tokens: number; windowTokens: number }
+
+const askQuestion = (pct: number, tokens: number) => `Context is ${pct}% of the window (${fmtK(tokens).toUpperCase()} tokens). What now?`
+
+// Claude Code compacts by itself in the middle of a turn, also while the dialog waits for an
+// answer. A count this far below the one asked at means that happened.
+const hasShrunk = (asked: number, now: number | undefined) => now !== undefined && now < asked * 0.9
+
+const readTokens = async ($: EngineInterface): Promise<number | undefined> => {
+  try {
+    return (await $.session.usage()).context.tokens
+  } catch {
+    return undefined
+  }
 }
 
 // The dialog and what each answer does. The buttons really act, also in a preview.
@@ -327,14 +357,25 @@ const runDialog = async ($: EngineInterface, p: DialogParams): Promise<void> => 
     const pct = p.percent ?? Math.round((p.tokens / p.windowTokens) * 100)
     await report.count('shown')
     await report.count('pctSum', pct)
-    const answer = await $.ui.ask(`Context is ${pct}% of the window (${fmtK(p.tokens).toUpperCase()} tokens). What now?`, {
-      header: 'Context',
-      options: p.options,
-    })
+    const question = askQuestion(pct, p.tokens)
+    p.track?.({ question, tokens: p.tokens, windowTokens: p.windowTokens })
+    let answer: string
+    try {
+      answer = await $.ui.ask(question, { header: 'Context', options: p.options })
+    } finally {
+      p.track?.(undefined)
+    }
     const choice = answer === COMPACT ? 'compact' : answer === HANDOFF ? 'handoff' : answer === FRESH ? 'fresh' : answer === KEEP ? 'keep' : 'other'
     await report.count(`choice.${choice}`)
     if (answer === COMPACT) {
-      await doCompact($, report)
+      const now = await readTokens($)
+      if (hasShrunk(p.tokens, now)) {
+        // Already compacted while the dialog was open: a second compact now would only lose detail.
+        $.ui.toast(`context-guard: Claude Code already compacted the context, now ${fmtK(now ?? 0)}. Nothing to compact.`, { timeoutMs: 6000 })
+        p.snooze()
+      } else {
+        await doCompact($, report)
+      }
     } else if (answer === HANDOFF) {
       await doHandoff($, report)
     } else if (answer === FRESH) {
@@ -353,19 +394,20 @@ const runDialog = async ($: EngineInterface, p: DialogParams): Promise<void> => 
 // The band above the prompt and the spinner tail read what the last turn left: the context size,
 // the settings and whether a handoff skill exists. The drawing never waits on the engine for them.
 // `isKnown` is false right after a compact or a /clear, until the next answer gives a reading.
-type Live = { tokens: number; windowTokens: number; percent: number; isKnown: boolean }
+type Live = { tokens: number; windowTokens: number; percent: number; isKnown: boolean; compactAt?: number }
 type Snapshot = { live: Live | undefined; settings: Settings | undefined; hasHandoff: boolean }
 const EMPTY_SNAPSHOT: Snapshot = { live: undefined, settings: undefined, hasHandoff: true }
 
 // When the numbers cannot be read at all, the band keeps what it had rather than disappear.
 const takeSnapshot = async ($: EngineInterface, previous: Snapshot): Promise<Snapshot> => {
   try {
-    const { context } = await $.session.usage()
+    const { context } = await $.session.usage({ breakdown: 'summary' })
     const tokens = context.tokens
+    const compactAt = context.breakdown?.autoCompactThreshold
     const live: Live =
       tokens === undefined
-        ? { tokens: 0, windowTokens: context.window, percent: 0, isKnown: false }
-        : { tokens, windowTokens: context.window, percent: context.percent ?? Math.round((tokens / context.window) * 100), isKnown: true }
+        ? { tokens: 0, windowTokens: context.window, percent: 0, isKnown: false, compactAt }
+        : { tokens, windowTokens: context.window, percent: context.percent ?? Math.round((tokens / context.window) * 100), isKnown: true, compactAt }
     const settings = await readSettings($, context.window)
     const options = await dialogOptions($)
     return { live, settings, hasHandoff: options.includes(HANDOFF) }
@@ -472,6 +514,7 @@ const planBand = (columns: number, surface: string, buttonsWidth: number, varian
 
 export const register: Register = on => {
   let nextAskAt: number | undefined
+  let openAsk: OpenAsk | undefined
   let isBusy = false
   let view: Snapshot = EMPTY_SNAPSHOT
   // The band button waiting for its confirmation. Every button asks first, in the band itself: one
@@ -541,6 +584,9 @@ export const register: Register = on => {
             options,
             isPreview: true,
             snooze: () => {},
+            track: open => {
+              openAsk = open
+            },
           })
         } finally {
           isBusy = false
@@ -590,7 +636,7 @@ export const register: Register = on => {
     if (e.agentId !== undefined || e.reason !== 'answer' || isBusy) return done
     if (!(await hasSurface($))) return done
 
-    const { context } = await $.session.usage()
+    const { context } = await $.session.usage({ breakdown: 'summary' })
     const windowTokens = context.window
     const settings = await readSettings($, windowTokens)
     if (!settings.isEnabled) return done
@@ -617,6 +663,8 @@ export const register: Register = on => {
     if (tokens === undefined) return done
     const thresholdTokens = (windowTokens * settings.thresholdPct) / 100
     const stepTokens = (windowTokens * settings.stepPct) / 100
+    // Claude Code compacts first: no dialog, the band's Compact button is there.
+    if (!asksBeforeCompact(thresholdTokens, context.breakdown?.autoCompactThreshold)) return done
 
     // Context shrank (compacted or cleared): re-arm at the base threshold.
     if (tokens < thresholdTokens) nextAskAt = undefined
@@ -637,6 +685,9 @@ export const register: Register = on => {
           snooze: () => {
             nextAskAt = tokens + stepTokens
           },
+          track: open => {
+            openAsk = open
+          },
         })
       } finally {
         isBusy = false
@@ -646,6 +697,19 @@ export const register: Register = on => {
     })
 
     return done
+  })
+
+  // The dialog still open after a compaction: its question says what the context is now. Claude
+  // Code compacts in the middle of a turn, and the turn's end redraws (turn.complete above).
+  on('ui.render', { component: 'AskUserQuestion' }, async ($, e, next) => {
+    const ask = openAsk
+    const first = (e.props.questions[0] ?? {}) as { question?: unknown }
+    if (ask === undefined || first.question !== ask.question) return next(e)
+    const now = await readTokens($)
+    if (!hasShrunk(ask.tokens, now)) return next(e)
+    const nowPct = Math.round(((now ?? 0) / ask.windowTokens) * 100)
+    const question = `Claude Code has compacted the context since this was asked: now ${nowPct}% of the window (${fmtK(now ?? 0).toUpperCase()} tokens), was ${fmtK(ask.tokens).toUpperCase()}. What now?`
+    return next({ ...e, props: { ...e.props, questions: [{ ...first, question }, ...e.props.questions.slice(1)] } })
   })
 
   on('session.end', ($, e, next) => {
@@ -771,18 +835,24 @@ export const register: Register = on => {
     }
 
     const thresholdTokens = (live.windowTokens * settings.thresholdPct) / 100
+    const autoPct = live.compactAt === undefined ? undefined : pctOf(live.compactAt, live.windowTokens)
+    // Auto-compact comes before the threshold: the dialog never opens, the mark sits at auto-compact.
+    const isAskOff = !asksBeforeCompact(thresholdTokens, live.compactAt)
     // After "Continue" the next ask lies one step further; "band" alone never moves it.
     const nextPct =
-      nextAskAt !== undefined && live.tokens >= thresholdTokens && settings.style === 'both'
-        ? Math.min(99, round1(Math.max(settings.thresholdPct, (nextAskAt / live.windowTokens) * 100)))
-        : settings.thresholdPct
+      isAskOff && autoPct !== undefined
+        ? autoPct
+        : nextAskAt !== undefined && live.tokens >= thresholdTokens && settings.style === 'both'
+          ? Math.min(99, round1(Math.max(settings.thresholdPct, (nextAskAt / live.windowTokens) * 100)))
+          : settings.thresholdPct
     const isOver = live.isKnown && live.tokens >= (live.windowTokens * nextPct) / 100
     const zone = zoneOf(live.percent, settings.thresholdPct)
     // "264K of 1M" and the ask line in words, from the full text to the shortest.
     const usedText = live.isKnown ? ` ${live.percent}% used` : ' no reading yet'
     const tokensText = live.isKnown ? ` ${fmtTokens(live.tokens)} of ${fmtTokens(live.windowTokens)}` : ''
-    const askLong = isOver ? ` | over ${nextPct}%` : ` | next ask at ${nextPct}%`
-    const askShort = isOver ? ` | over ${nextPct}%` : ` | ask ${nextPct}%`
+    const autoText = autoPct === undefined ? '' : ` | auto-compact ${autoPct}%`
+    const askLong = isAskOff ? autoText : (isOver ? ` | over ${nextPct}%` : ` | next ask at ${nextPct}%`) + autoText
+    const askShort = isAskOff ? ` | auto ${autoPct}%` : isOver ? ` | over ${nextPct}%` : ` | ask ${nextPct}%`
     const variants: Variant[] = [
       { used: usedText, tokens: tokensText, ask: askLong },
       { used: usedText, tokens: '', ask: askLong },
@@ -798,7 +868,7 @@ export const register: Register = on => {
             run.bg === undefined ? Text({ color: run.fg, children: [run.text] }) : Text({ color: run.fg, backgroundColor: run.bg, children: [run.text] }),
           ),
         })
-      : Svg({ source: svgBar(live.percent, settings.thresholdPct, nextPct), alt: `Context ${live.percent}% of the window, next ask at ${nextPct}%` })
+      : Svg({ source: svgBar(live.percent, settings.thresholdPct, nextPct), alt: `Context ${live.percent}% of the window, ${isAskOff ? 'auto-compact' : 'next ask'} at ${nextPct}%` })
 
     // Only Compact is bright once the line is passed: that is the one to press.
     const press = (key: 'compact' | 'handoff' | 'clear', label: string) =>

@@ -211,12 +211,12 @@ test('/context-guard sets by percent or by k tokens, shows, disables and resets'
   expect(await run('')).toContain('not confirmed')
 })
 
-test('/context-guard warns when Claude Code compacts before the threshold', async ($, on) => {
+test('/context-guard says where Claude Code auto-compacts, and that the dialog stays shut past it', async ($, on) => {
   mock.store(on, settings)
   on('session.usage', () => ({ value: usage(0, 1_000_000, 200_000) }))
   const text = (await $.command.run({ command: 'context-guard', args: '' })).text as string
-  expect(text).toContain('Warning')
-  expect(text).toContain('200k')
+  expect(text).toContain('Claude Code auto-compacts at 20% (200k).')
+  expect(text).toContain('the dialog does not open')
 })
 
 test('settings saved by 0.2.x are converted to percents', async ($, on) => {
@@ -709,4 +709,101 @@ test('after a compact the band stays and says there is no reading yet', async ($
   expect(await ui.find({ type: 'Text', text: ' no reading yet' })).toBeDefined()
   expect(await ui.find({ key: 'compact' })).toBeDefined()
   await clock.settle()
+})
+
+// Claude Code on a 1M window compacts by itself at about 367k: the 35% line (350k) is too close.
+const AUTO_COMPACT = 367_000
+
+test('no dialog when the threshold is at or past the auto-compact point', async ($, on) => {
+  let asked = 0
+  const clock = mock.clock(on)
+  surfaces(on)
+  listing(on)
+  on('turn.complete', () => ({ text: 'ok' }))
+  on('session.usage', () => ({ value: usage(400_000, 1_000_000, AUTO_COMPACT) }))
+  mock.store(on, { ...settings, thresholdPct: 40 })
+  on('tool.call', { tool: 'AskUserQuestion' }, (_$, e) => {
+    asked++
+    return answer(e, 'Continue')
+  })
+  await $.turn.complete(complete)
+  await clock.advance(1000)
+  expect(asked).toBe(0)
+})
+
+test('below the auto-compact point the dialog opens as before', async ($, on) => {
+  let asked = 0
+  const clock = mock.clock(on)
+  surfaces(on)
+  listing(on)
+  on('turn.complete', () => ({ text: 'ok' }))
+  on('session.usage', () => ({ value: usage(360_000, 1_000_000, AUTO_COMPACT) }))
+  mock.store(on, settings)
+  on('tool.call', { tool: 'AskUserQuestion' }, (_$, e) => {
+    asked++
+    return answer(e, 'Continue')
+  })
+  await $.turn.complete(complete)
+  await clock.advance(1000)
+  expect(asked).toBe(1)
+})
+
+test('the band shows the auto-compact point beside the ask line', async ($, on) => {
+  surfaces(on)
+  listing(on)
+  on('session.usage', () => ({ value: usage(180_000, 1_000_000, AUTO_COMPACT) }))
+  mock.store(on, settings)
+  native(on)
+  const ui = await $.ui.mount(band('terminal', 120))
+  expect(await ui.find({ type: 'Text', text: ' | next ask at 35% | auto-compact 36.7%' })).toBeDefined()
+})
+
+test('past the auto-compact point the band drops the ask line and keeps Compact', async ($, on) => {
+  surfaces(on)
+  listing(on)
+  on('session.usage', () => ({ value: usage(180_000, 1_000_000, AUTO_COMPACT) }))
+  mock.store(on, { ...settings, thresholdPct: 40 })
+  native(on)
+  const ui = await $.ui.mount(band('terminal', 120))
+  expect(await ui.find({ type: 'Text', text: ' | auto-compact 36.7%' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /next ask/ })).toBeUndefined()
+  expect(await ui.find({ key: 'compact' })).toBeDefined()
+})
+
+test('a dialog left open while Claude Code compacts shows the new size, and Compact does not compact again', async ($, on) => {
+  let tokens = 366_000
+  let compacted = 0
+  let drawn = ''
+  const clock = mock.clock(on)
+  surfaces(on)
+  listing(on)
+  on('turn.complete', () => ({ text: 'ok' }))
+  on('session.usage', () => ({ value: usage(tokens) }))
+  mock.store(on, settings)
+  // What reaches Claude Code's own dialog, beneath the mod.
+  on('ui.render', { component: 'AskUserQuestion' }, (_$, e, next) => {
+    drawn = String((e.props.questions as { question?: string }[])[0]?.question ?? '')
+    return next(e)
+  })
+  on('session.compact', () => {
+    compacted++
+    return { skip: 'test' }
+  })
+  on('tool.call', { tool: 'AskUserQuestion' }, async (_$, e) => {
+    // While the dialog waits, Claude Code compacts by itself.
+    tokens = 209_000
+    await $.ui.mount({
+      plugin: 'context-guard',
+      component: 'AskUserQuestion',
+      requestId: 'ask',
+      surface: 'terminal',
+      viewport: { columns: 120, rows: 30 },
+      props: { tool: 'AskUserQuestion', questions: e.questions as unknown[] },
+    } as never)
+    return answer(e, 'Compact')
+  })
+  await $.turn.complete(complete)
+  await clock.advance(1000)
+  expect(drawn).toBe('Claude Code has compacted the context since this was asked: now 21% of the window (209K tokens), was 366K. What now?')
+  expect(compacted).toBe(0)
 })

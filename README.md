@@ -1,6 +1,6 @@
 # Session Kit
 
-**Version:** 14 · **Created:** 2026-10-16 19:08 · **Updated:** 2026-10-29 17:36
+**Version:** 15 · **Created:** 2026-10-16 19:08 · **Updated:** 2026-12-17 18:27
 
 By Mike Daykhin | founder @ talenthunt.work
 
@@ -67,7 +67,7 @@ Details:
 - In the Claude desktop app the skill offers the continuation as a launch card with a model and effort. A card cannot start a session on a higher model or effort than the one that wrote the handoff. For a stronger model the card is a gate: the new session first asks you to switch the model and waits for "go". Elsewhere the skill prints the one-line prompt.
 - `handoff` is a skill in the [Agent Skills](https://agentskills.io) format, so other agents can load it. Only Claude Code was tested.
 
-## context-guard (0.6.5)
+## context-guard (0.7.0)
 
 `context-guard` is a Claude Code mod: a plugin with code that runs inside Claude Code. After each model answer it checks the context size. Past the threshold it asks:
 
@@ -82,6 +82,8 @@ The choices are `Compact`, `Handoff, then new session`, `New session (/clear)` a
 - When the context drops below the threshold again (after a compact or a clear), the base threshold applies again.
 - Compact calls the session's own compaction. Where the session refuses that call, as the Claude desktop app does, it runs `/compact` for you. If an action fails anyway, a message says so and tells you which command to type.
 - It asks nothing in a session where nobody can answer, such as `claude -p`.
+- When Claude Code's auto-compact is on and its point is at or below your threshold, the dialog never opens: Claude Code compacts first. The band shows the auto-compact point and keeps its Compact button.
+- Claude Code may auto-compact while the dialog is still open. The question then shows the new size, and `Compact` does not compact a second time.
 
 ### The band above the prompt
 
@@ -95,6 +97,7 @@ ctx-grd ████▉░│░░░ 26% used | next ask at 35%  [ Compact ] [
 - The white mark on the bar is the next ask line: your threshold at first, and one step further after you choose `Continue`. When the context is past it, the line says `over 35%` and the Compact button is the bright one.
 - The three buttons do what the dialog's answers do: compact, ask for a handoff, run `/clear`. Each one asks you to confirm first, in the band itself: the line turns into `Compact now? The history is summarized.` with `Yes, compact` and `Cancel` buttons, the focus starting on `Cancel`. `Cancel`, or no answer for 20 seconds, takes it back and nothing runs. `Handoff` is there only when a handoff skill is installed. Each press is counted in the local statistics.
 - Right after a compact or `/clear` there is no token count until the next answer, and the band says `no reading yet`.
+- When Claude Code's auto-compact is on, the line adds where it fires: `| next ask at 35% | auto-compact 36.7%`. If that point comes before your threshold, the ask part goes and the line reads `| auto-compact 36.7%`, with the white mark at that point.
 - While Claude works, the spinner gets a short tail, `Thinking · ctx 77%…`.
 - It is one line at any width (the example is 80 columns). On a wide terminal it reads `26% used 264K of 1M | next ask at 35%`. When the terminal is narrow, the token counts go first, then the words about the next ask get shorter (`| ask 35%`) and then go too, and the bar shrinks last.
 - Before the first-run questions are answered the band reads `context-guard is not set up` with a `Set up` button. When switched off it reads `ctx-grd off` with `Turn on`.
