@@ -807,3 +807,22 @@ test('a dialog left open while Claude Code compacts shows the new size, and Comp
   expect(drawn).toBe('Claude Code has compacted the context since this was asked: now 21% of the window (209K tokens), was 366K. What now?')
   expect(compacted).toBe(0)
 })
+
+test('in the Desktop app the band picks the words that fit on one line', async ($, on) => {
+  surfaces(on)
+  listing(on, 'handoff:handoff')
+  on('session.usage', () => ({ value: usage(350_000, 1_000_000, 467_000) }))
+  mock.store(on, { ...settings, thresholdPct: 37 })
+  native(on)
+  const at = async (columns: number) => {
+    const ui = await $.ui.mount(band('desktop', columns))
+    const texts = [/^ 35% used$/, /^ \| next ask at 37% \| auto-compact 46\.7%$/, /^ \| ask 37% \| auto 46\.7%$/, /^ \| ask 37%$/]
+    const found = await Promise.all(texts.map(async t => (await ui.find({ type: 'Text', text: t })) !== undefined))
+    await ui.unmount()
+    return found
+  }
+  // Wide: the long words. As wide as the screenshot (about 95 columns): the short ask, auto-compact kept.
+  expect(await at(110)).toEqual([true, true, false, false])
+  expect(await at(95)).toEqual([true, false, true, false])
+  expect(await at(85)).toEqual([true, false, false, true])
+})

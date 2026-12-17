@@ -12,7 +12,7 @@ const HANDOFF = 'Handoff, then new session'
 const FRESH = 'New session (/clear)'
 const KEEP = 'Continue'
 
-const VERSION = '0.7.1'
+const VERSION = '0.7.2'
 
 // Local counters, kept in this plugin's own store on this machine. Nothing is sent anywhere.
 const STAT_NAMES = [
@@ -494,19 +494,24 @@ const svgBar = (pct: number, thresholdPct: number, nextPct: number): string => {
 // One way to write the band's text, from the full line down to the shortest.
 type Variant = { used: string; tokens: string; ask: string }
 
-// The band is one line. The variants run from the full text to the shortest; the first one that
-// leaves the bar at least 8 cells wins. In the Desktop app the bar has a fixed size and the buttons
-// are native, so the width only picks the variant. Widths are in columns.
-const planBand = (columns: number, surface: string, buttonsWidth: number, variants: Variant[]): { variant: Variant; barCells: number } => {
+// The band is one line. The variants run from the full text to the shortest; the first one whose
+// texts fit beside the bar and the buttons wins, so no text wraps or is cut. Widths are in
+// columns. The terminal leaves the bar at least 8 cells. The Desktop app draws a fixed SVG bar
+// and native buttons in a proportional font: there a column of `bodyColumns` holds about 1.2
+// letters, the bar takes about 25 letters' room and the buttons a few more than their labels.
+const planBand = (columns: number, surface: string, hasHandoff: boolean, variants: Variant[]): { variant: Variant; barCells: number } => {
   const last = variants[variants.length - 1] as Variant
+  const textOf = (v: Variant) => v.used.length + v.tokens.length + v.ask.length
   if (surface !== 'terminal') {
-    const pick = columns >= 100 ? 0 : columns >= 84 ? 1 : columns >= 64 ? 2 : 3
-    return { variant: variants[Math.min(pick, variants.length - 1)] ?? last, barCells: 0 }
+    const room = Math.floor(columns * 1.2)
+    // The name 8, the bar 25, the gap 2 before the buttons, and the buttons.
+    const overhead = 8 + 25 + 2 + (hasHandoff ? 36 : 25)
+    return { variant: variants.find(v => overhead + textOf(v) <= room) ?? last, barCells: 0 }
   }
   // Margin 2, the name 8, a gap of 2 before the buttons.
-  const overhead = 2 + 8 + 2 + buttonsWidth
+  const overhead = 2 + 8 + 2 + (hasHandoff ? 33 : 21)
   for (const v of variants) {
-    const bar = columns - overhead - v.used.length - v.tokens.length - v.ask.length
+    const bar = columns - overhead - textOf(v)
     if (bar >= 8) return { variant: v, barCells: Math.min(40, bar) }
   }
   return { variant: last, barCells: 8 }
@@ -853,14 +858,16 @@ export const register: Register = on => {
     const autoText = autoPct === undefined ? '' : ` | auto-compact ${autoPct}%`
     const askLong = isAskOff ? autoText : (isOver ? ` | over ${nextPct}%` : ` | next ask at ${nextPct}%`) + autoText
     const askShort = isAskOff ? ` | auto ${autoPct}%` : isOver ? ` | over ${nextPct}%` : ` | ask ${nextPct}%`
+    // The short ask with the auto-compact point still beside it.
+    const askMid = isAskOff || autoPct === undefined ? askShort : `${askShort} | auto ${autoPct}%`
     const variants: Variant[] = [
       { used: usedText, tokens: tokensText, ask: askLong },
       { used: usedText, tokens: '', ask: askLong },
+      { used: usedText, tokens: '', ask: askMid },
       { used: usedText, tokens: '', ask: askShort },
       { used: live.isKnown ? ` ${live.percent}%` : ' ?', tokens: '', ask: '' },
     ]
-    const buttonsWidth = hasHandoff ? 33 : 21
-    const plan = planBand(e.props.bodyColumns ?? 80, e.surface, buttonsWidth, variants)
+    const plan = planBand(e.props.bodyColumns ?? 80, e.surface, hasHandoff, variants)
 
     const bar = isTerminal
       ? Box({
@@ -892,9 +899,9 @@ export const register: Register = on => {
     return Box({
       alignItems: 'center',
       children: [
-        Text({ children: ['ctx-grd '], dimColor: true }),
+        Box({ flexShrink: 0, children: [Text({ children: ['ctx-grd '], dimColor: true, wrap: 'truncate' })] }),
         bar,
-        Text({ color: ZONE[zone], children: [plan.variant.used] }),
+        Box({ flexShrink: 0, children: [Text({ color: ZONE[zone], wrap: 'truncate', children: [plan.variant.used] })] }),
         ...(plan.variant.tokens === '' ? [] : [Text({ wrap: 'truncate', children: [plan.variant.tokens] })]),
         ...(plan.variant.ask === ''
           ? []

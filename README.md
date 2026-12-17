@@ -1,6 +1,6 @@
 # Session Kit
 
-**Version:** 16 · **Created:** 2026-10-16 19:08 · **Updated:** 2026-12-17 19:13
+**Version:** 17 · **Created:** 2026-10-16 19:08 · **Updated:** 2026-12-17 19:19
 
 By Mike Daykhin | founder @ talenthunt.work
 
@@ -67,7 +67,7 @@ Details:
 - In the Claude desktop app the skill offers the continuation as a launch card with a model and effort. A card cannot start a session on a higher model or effort than the one that wrote the handoff. For a stronger model the card is a gate: the new session first asks you to switch the model and waits for "go". Elsewhere the skill prints the one-line prompt.
 - `handoff` is a skill in the [Agent Skills](https://agentskills.io) format, so other agents can load it. Only Claude Code was tested.
 
-## context-guard (0.7.1)
+## context-guard (0.7.2)
 
 `context-guard` is a Claude Code mod: a plugin with code that runs inside Claude Code. After each model answer it checks the context size. Past the threshold it asks:
 
@@ -99,7 +99,7 @@ ctx-grd ████▉░│░░░ 26% used | next ask at 35%  [ Compact ] [
 - Right after a compact or `/clear` there is no token count until the next answer, and the band says `no reading yet`.
 - When Claude Code's auto-compact is on, the line adds where it fires: `| next ask at 35% | auto-compact 36.7%`. If that point comes before your threshold, the ask part goes and the line reads `| auto-compact 36.7%`, with the white mark at that point.
 - While Claude works, the spinner gets a short tail, `Thinking · ctx 77%…`.
-- It is one line at any width (the example is 80 columns). On a wide terminal it reads `26% used 264K of 1M | next ask at 35%`. When the terminal is narrow, the token counts go first, then the words about the next ask get shorter (`| ask 35%`) and then go too, and the bar shrinks last.
+- It is one line at any width (the example is 80 columns). On a wide terminal it reads `26% used 264K of 1M | next ask at 35%`. When it is narrow, the token counts go first, then the words get shorter (`| ask 35% | auto 36.7%`, then `| ask 35%`) and then go too; in the terminal the bar shrinks last. The desktop app picks the words the same way, so no text wraps onto a second row.
 - Before the first-run questions are answered the band reads `context-guard is not set up` with a `Set up` button. When switched off it reads `ctx-grd off` with `Turn on`.
 - `/context-guard style` chooses what shows: `both` (the default), `dialog` only, or `band` only. With `band` it never interrupts you.
 - The band is drawn in the terminal and the Claude desktop app. The VS Code extension has no band, so there only the dialog shows.
