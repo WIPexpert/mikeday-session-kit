@@ -128,7 +128,7 @@ test('first run asks threshold and step once, with percents and tokens, then rem
   await $.turn.complete(complete)
   await clock.advance(1000)
   expect(seen.map(s => s.header)).toEqual(['Threshold', 'Step'])
-  expect(seen[0].options).toEqual(['20% (200k)', '35% (350k)', '50% (500k)'])
+  expect(seen[0].options).toEqual(['20% (200k)', '30% (300k)', '50% (500k)'])
   expect(seen[1].options).toEqual(['5% (50k)', '10% (100k)', '20% (200k)'])
   const shown = await status($)
   expect(shown).toContain('20%')
@@ -150,7 +150,7 @@ test('first run builds its options from the window', async ($, on) => {
   })
   await $.turn.complete(complete)
   await clock.advance(1000)
-  expect(options).toEqual(['20% (40k)', '35% (70k)', '50% (100k)'])
+  expect(options).toEqual(['20% (40k)', '30% (60k)', '50% (100k)'])
 })
 
 test('a dismissed first-run dialog keeps the defaults and is not asked again', async ($, on) => {

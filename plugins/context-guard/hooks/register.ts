@@ -2,7 +2,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 // Thresholds are percentages of the model's context window, the "used" figure of the
 // Context panel. A percentage stays right when the window differs (1M, 200k, ...).
-const DEFAULT_THRESHOLD_PCT = 35
+const DEFAULT_THRESHOLD_PCT = 30
 const DEFAULT_STEP_PCT = 10
 const MIN_PCT = 1
 const MAX_PCT = 95
@@ -12,7 +12,7 @@ const HANDOFF = 'Handoff, then new session'
 const FRESH = 'New session (/clear)'
 const KEEP = 'Continue'
 
-const VERSION = '0.7.0'
+const VERSION = '0.7.1'
 
 // Local counters, kept in this plugin's own store on this machine. Nothing is sent anywhere.
 const STAT_NAMES = [
@@ -292,7 +292,7 @@ const runFirstRun = async ($: EngineInterface, windowTokens: number): Promise<vo
   try {
     const first = await $.ui.ask('context-guard: at what context size should I ask what to do? (share of the window)', {
       header: 'Threshold',
-      options: [20, 35, 50].map(p => `${p}% (${fmtK((windowTokens * p) / 100)})`),
+      options: [20, 30, 50].map(p => `${p}% (${fmtK((windowTokens * p) / 100)})`),
     })
     thresholdPct = parseAmount(first, windowTokens) ?? thresholdPct
     const second = await $.ui.ask('And how much more context before I ask again after "Continue"?', {

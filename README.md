@@ -1,6 +1,6 @@
 # Session Kit
 
-**Version:** 15 · **Created:** 2026-10-16 19:08 · **Updated:** 2026-12-17 18:27
+**Version:** 16 · **Created:** 2026-10-16 19:08 · **Updated:** 2026-12-17 19:13
 
 By Mike Daykhin | founder @ talenthunt.work
 
@@ -67,7 +67,7 @@ Details:
 - In the Claude desktop app the skill offers the continuation as a launch card with a model and effort. A card cannot start a session on a higher model or effort than the one that wrote the handoff. For a stronger model the card is a gate: the new session first asks you to switch the model and waits for "go". Elsewhere the skill prints the one-line prompt.
 - `handoff` is a skill in the [Agent Skills](https://agentskills.io) format, so other agents can load it. Only Claude Code was tested.
 
-## context-guard (0.7.0)
+## context-guard (0.7.1)
 
 `context-guard` is a Claude Code mod: a plugin with code that runs inside Claude Code. After each model answer it checks the context size. Past the threshold it asks:
 
@@ -104,9 +104,9 @@ ctx-grd ████▉░│░░░ 26% used | next ask at 35%  [ Compact ] [
 - `/context-guard style` chooses what shows: `both` (the default), `dialog` only, or `band` only. With `band` it never interrupts you.
 - The band is drawn in the terminal and the Claude desktop app. The VS Code extension has no band, so there only the dialog shows.
 
-**Thresholds are a share of the model's context window**, the "used" figure of the Context panel. Defaults: 35% for the threshold and 10% for the re-ask step, which is 350k and 100k tokens on a 1M window. A share stays right when the window is smaller: Claude Opus 4.6 and Sonnet 4.6 have 200k unless you use the `[1m]` variant, and then 35% is 70k.
+**Thresholds are a share of the model's context window**, the "used" figure of the Context panel. Defaults: 30% for the threshold and 10% for the re-ask step, which is 300k and 100k tokens on a 1M window. 30% sits well below Claude Code's own auto-compact (about 36.7% on a 1M window), so the question comes before Claude Code compacts by itself. A share stays right when the window is smaller: Claude Opus 4.6 and Sonnet 4.6 have 200k unless you use the `[1m]` variant, and then 30% is 60k.
 
-On the first run it asks for the threshold (20%, 35%, 50%, or your own) and the step (5%, 10%, 20%, or your own), with the token count beside each, then remembers them. If you dismiss the dialog, the defaults stay.
+On the first run it asks for the threshold (20%, 30%, 50%, or your own) and the step (5%, 10%, 20%, or your own), with the token count beside each, then remembers them. If you dismiss the dialog, the defaults stay.
 
 The `/context-guard` command:
 
